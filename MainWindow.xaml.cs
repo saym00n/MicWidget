@@ -11,6 +11,7 @@ using System.Windows.Shapes;
 using NAudio.CoreAudioApi;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using System.Drawing;
 
 namespace MicWidget
 {
@@ -23,6 +24,10 @@ namespace MicWidget
         private MMDevice _device;
         private AudioEndpointVolume _volume;
         private NotifyIcon _notifyIcon;
+        private bool _isVisible = true;
+        private ToolStripMenuItem _toggleItem;
+        private bool _autostartEnabled = true;
+        private ToolStripMenuItem _autostartItem;
 
         public MainWindow()
         {
@@ -39,12 +44,18 @@ namespace MicWidget
             // Initialize system tray icon
             InitializeTrayIcon();
 
-            // Load monitor index and position
+            // Load settings
+            _isVisible = LoadVisibility();
+            this.Visibility = _isVisible ? Visibility.Visible : Visibility.Hidden;
+            _autostartEnabled = LoadAutostart();
+            if (_autostartEnabled) AddToStartup();
             int monitorIndex = LoadMonitorIndex();
-            PositionOnMonitor(monitorIndex);
 
-            // Add to startup
-            AddToStartup();
+            // Populate monitor menu dynamically
+            PopulateMonitorMenu();
+
+            // Position on monitor
+            PositionOnMonitor(monitorIndex);
 
             // Update initial status
             UpdateMicStatus();
@@ -59,8 +70,43 @@ namespace MicWidget
 
             // Create context menu for tray
             var contextMenu = new ContextMenuStrip();
+            _toggleItem = new ToolStripMenuItem(_isVisible ? "Hide Widget" : "Show Widget", null, (s, e) => ToggleVisibility());
+            _autostartItem = new ToolStripMenuItem(_autostartEnabled ? "Disable Autostart" : "Enable Autostart", null, (s, e) => ToggleAutoStart());
+            contextMenu.Items.Add(_toggleItem);
+            contextMenu.Items.Add(_autostartItem);
             contextMenu.Items.Add("Exit", null, (s, e) => System.Windows.Application.Current.Shutdown());
             _notifyIcon.ContextMenuStrip = contextMenu;
+        }
+
+        private void PopulateMonitorMenu()
+        {
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            MicStatus.ContextMenu.Items.Clear();
+            for (int i = 0; i < screens.Length; i++)
+            {
+                var item = new System.Windows.Controls.MenuItem { Header = $"Monitor {i + 1}", Tag = i.ToString() };
+                item.Click += MenuItem_Click;
+                MicStatus.ContextMenu.Items.Add(item);
+            }
+        }
+
+        private void ToggleVisibility()
+        {
+            _isVisible = !_isVisible;
+            this.Visibility = _isVisible ? Visibility.Visible : Visibility.Hidden;
+            _toggleItem.Text = _isVisible ? "Hide Widget" : "Show Widget";
+            SaveVisibility(_isVisible);
+        }
+
+        private void ToggleAutoStart()
+        {
+            _autostartEnabled = !_autostartEnabled;
+            _autostartItem.Text = _autostartEnabled ? "Disable Autostart" : "Enable Autostart";
+            SaveAutostart(_autostartEnabled);
+            if (_autostartEnabled)
+                AddToStartup();
+            else
+                RemoveFromStartup();
         }
 
         private void PositionOnMonitor(int index)
@@ -95,6 +141,46 @@ namespace MicWidget
             }
         }
 
+        private bool LoadVisibility()
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\MicWidget", false))
+            {
+                if (key != null)
+                {
+                    return (int)key.GetValue("IsVisible", 1) == 1;
+                }
+            }
+            return true;
+        }
+
+        private void SaveVisibility(bool isVisible)
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("SOFTWARE\\MicWidget"))
+            {
+                key.SetValue("IsVisible", isVisible ? 1 : 0);
+            }
+        }
+
+        private bool LoadAutostart()
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\MicWidget", false))
+            {
+                if (key != null)
+                {
+                    return (int)key.GetValue("Autostart", 1) == 1;
+                }
+            }
+            return true;
+        }
+
+        private void SaveAutostart(bool enabled)
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("SOFTWARE\\MicWidget"))
+            {
+                key.SetValue("Autostart", enabled ? 1 : 0);
+            }
+        }
+
         private void AddToStartup()
         {
             string appName = "MicWidget";
@@ -108,10 +194,30 @@ namespace MicWidget
             }
         }
 
+        private void RemoveFromStartup()
+        {
+            string appName = "MicWidget";
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+            {
+                if (key != null)
+                {
+                    key.DeleteValue(appName, false);
+                }
+            }
+        }
+
         private void UpdateMicStatus()
         {
             bool isMuted = _volume.Mute;
-            MicStatus.Foreground = isMuted ? System.Windows.Media.Brushes.Red : System.Windows.Media.Brushes.Green;
+            string iconPath = isMuted ? "res/off.png" : "res/on.png";
+            MicStatus.Source = new BitmapImage(new Uri(iconPath, UriKind.Relative));
+            using (var original = new Bitmap(iconPath))
+            {
+                using (var resized = new Bitmap(original, 64, 64))
+                {
+                    _notifyIcon.Icon = System.Drawing.Icon.FromHandle(resized.GetHicon());
+                }
+            }
             _notifyIcon.Text = isMuted ? "Microphone Muted" : "Microphone Active";
         }
 

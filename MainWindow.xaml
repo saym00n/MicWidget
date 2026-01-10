@@ -16,20 +16,15 @@
         ResizeMode="NoResize"
         WindowStartupLocation="Manual">
     <Grid>
-        <TextBlock x:Name="MicStatus" 
-                   FontSize="48" 
-                   HorizontalAlignment="Center" 
-                   VerticalAlignment="Center" 
-                   Text="🎤" 
-                   MouseLeftButtonDown="MicStatus_MouseLeftButtonDown"
-                   ToolTip="Click to toggle microphone">
-            <TextBlock.ContextMenu>
+        <Image x:Name="MicStatus" 
+               Width="64" 
+               Height="64" 
+               MouseLeftButtonDown="MicStatus_MouseLeftButtonDown"
+               ToolTip="Click to toggle microphone">
+            <Image.ContextMenu>
                 <ContextMenu>
-                    <MenuItem Header="Monitor 1" Click="MenuItem_Click" Tag="0"/>
-                    <MenuItem Header="Monitor 2" Click="MenuItem_Click" Tag="1"/>
-                    <MenuItem Header="Monitor 3" Click="MenuItem_Click" Tag="2"/>
                 </ContextMenu>
-            </TextBlock.ContextMenu>
-        </TextBlock>
+            </Image.ContextMenu>
+        </Image>
     </Grid>
 </Window>
