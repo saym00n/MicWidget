@@ -1,93 +1,145 @@
-﻿using System.Text;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
+﻿using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
 using NAudio.CoreAudioApi;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Diagnostics;
 
 namespace MicWidget
 {
-    /// <summary>
-    /// Interaction logic for MainWindow.xaml
-    /// </summary>
     public partial class MainWindow : Window
     {
-        private MMDeviceEnumerator _enumerator;
-        private MMDevice _device;
-        private AudioEndpointVolume _volume;
-        private NotifyIcon _notifyIcon;
+        private readonly MMDeviceEnumerator _enumerator;
+        private readonly MMDevice? _device;
+        private readonly AudioEndpointVolume? _volume;
+        private NotifyIcon _notifyIcon = null!;
         private bool _isVisible = true;
-        private ToolStripMenuItem _toggleItem;
+        private ToolStripMenuItem _toggleItem = null!;
         private bool _autostartEnabled = true;
-        private ToolStripMenuItem _autostartItem;
+        private ToolStripMenuItem _autostartItem = null!;
+        private bool _isTopmost = false;
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern bool DestroyIcon(IntPtr handle);
 
         public MainWindow()
         {
             InitializeComponent();
 
-            // Initialize audio device
             _enumerator = new MMDeviceEnumerator();
-            _device = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
-            _volume = _device.AudioEndpointVolume;
+            try
+            {
+                _device = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+                if (_device != null)
+                {
+                    _volume = _device.AudioEndpointVolume;
+                    _volume.OnVolumeNotification += OnVolumeNotification;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to initialize audio device: {ex}");
+                // Device errors handled during status update
+            }
 
-            // Subscribe to volume changes
-            _volume.OnVolumeNotification += OnVolumeNotification;
+            // 1. Load settings from Registry first
+            _isVisible = LoadVisibility();
+            _autostartEnabled = LoadAutostart();
+            int monitorIndex = LoadMonitorIndex();
+            _isTopmost = LoadTopmost();
 
-            // Initialize system tray icon
+            // 2. Initialize Tray Icon with correct initial labels
             InitializeTrayIcon();
 
-            // Load settings
-            _isVisible = LoadVisibility();
+            // 3. Apply state
             this.Visibility = _isVisible ? Visibility.Visible : Visibility.Hidden;
-            _autostartEnabled = LoadAutostart();
+            this.Topmost = _isTopmost;
+
+            // Only update startup registry if it was enabled
             if (_autostartEnabled) AddToStartup();
-            int monitorIndex = LoadMonitorIndex();
 
-            // Populate monitor menu dynamically
             PopulateMonitorMenu();
-
-            // Position on monitor
             PositionOnMonitor(monitorIndex);
-
-            // Update initial status
             UpdateMicStatus();
+
+            this.SourceInitialized += (s, e) => PositionOnMonitor(monitorIndex);
         }
 
         private void InitializeTrayIcon()
         {
-            _notifyIcon = new NotifyIcon();
-            _notifyIcon.Icon = SystemIcons.Application;
-            _notifyIcon.Text = "MicWidget";
-            _notifyIcon.Visible = true;
+            _notifyIcon = new NotifyIcon
+            {
+                Icon = SystemIcons.Application,
+                Text = "MicWidget",
+                Visible = true
+            };
 
-            // Create context menu for tray
+            // Handle double-click to toggle microphone mute/unmute
+            _notifyIcon.DoubleClick += NotifyIcon_DoubleClick;
+
             var contextMenu = new ContextMenuStrip();
             _toggleItem = new ToolStripMenuItem(_isVisible ? "Hide Widget" : "Show Widget", null, (s, e) => ToggleVisibility());
             _autostartItem = new ToolStripMenuItem(_autostartEnabled ? "Disable Autostart" : "Enable Autostart", null, (s, e) => ToggleAutoStart());
+
             contextMenu.Items.Add(_toggleItem);
             contextMenu.Items.Add(_autostartItem);
+            contextMenu.Items.Add(new ToolStripSeparator());
             contextMenu.Items.Add("Exit", null, (s, e) => System.Windows.Application.Current.Shutdown());
+
             _notifyIcon.ContextMenuStrip = contextMenu;
+        }
+
+        // Toggle microphone mute/unmute when tray icon is double-clicked
+        private void NotifyIcon_DoubleClick(object? sender, EventArgs e)
+        {
+            try
+            {
+                if (_volume != null)
+                {
+                    // Toggle mute and update UI on the WPF dispatcher
+                    _volume.Mute = !_volume.Mute;
+                    Dispatcher.Invoke(UpdateMicStatus);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to toggle mute from tray icon double-click: {ex}");
+            }
         }
 
         private void PopulateMonitorMenu()
         {
             var screens = System.Windows.Forms.Screen.AllScreens;
+            if (MicStatus.ContextMenu == null) MicStatus.ContextMenu = new System.Windows.Controls.ContextMenu();
+
             MicStatus.ContextMenu.Items.Clear();
             for (int i = 0; i < screens.Length; i++)
             {
-                var item = new System.Windows.Controls.MenuItem { Header = $"Monitor {i + 1}", Tag = i.ToString() };
+                var item = new System.Windows.Controls.MenuItem
+                {
+                    Header = i == 0 ? "Main Monitor" : $"Monitor {i + 1}",
+                    Tag = i.ToString()
+                };
                 item.Click += MenuItem_Click;
                 MicStatus.ContextMenu.Items.Add(item);
             }
+
+            // Separator
+            MicStatus.ContextMenu.Items.Add(new System.Windows.Controls.Separator());
+
+            // Always on top toggle
+            var topmostItem = new System.Windows.Controls.MenuItem
+            {
+                Header = "Always on top",
+                IsCheckable = true,
+                IsChecked = _isTopmost
+            };
+            topmostItem.Click += TopmostMenuItem_Click;
+            MicStatus.ContextMenu.Items.Add(topmostItem);
         }
 
         private void ToggleVisibility()
@@ -112,113 +164,202 @@ namespace MicWidget
         private void PositionOnMonitor(int index)
         {
             var screens = System.Windows.Forms.Screen.AllScreens;
-            if (index < screens.Length)
+            if (index >= 0 && index < screens.Length)
             {
                 var targetScreen = screens[index];
                 var workingArea = targetScreen.WorkingArea;
-                this.Left = workingArea.Right - this.Width;
-                this.Top = workingArea.Bottom - this.Height;
+
+                double w = double.IsNaN(this.Width) ? 64 : this.Width;
+                double h = double.IsNaN(this.Height) ? 64 : this.Height;
+
+                this.Left = workingArea.Right - w;
+                this.Top = workingArea.Bottom - h;
             }
         }
 
         private int LoadMonitorIndex()
         {
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\MicWidget", false))
+            try
             {
-                if (key != null)
-                {
-                    return (int)key.GetValue("MonitorIndex", 0);
-                }
+                using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\MicWidget", false);
+                object value = key?.GetValue("MonitorIndex", 0) ?? 0;
+                return Convert.ToInt32(value);
             }
-            return 0;
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to read MonitorIndex from registry: {ex}");
+                return 0;
+            }
         }
 
         private void SaveMonitorIndex(int index)
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("SOFTWARE\\MicWidget"))
-            {
-                key.SetValue("MonitorIndex", index);
-            }
+            using RegistryKey key = Registry.CurrentUser.CreateSubKey(@"SOFTWARE\MicWidget");
+            key.SetValue("MonitorIndex", index);
         }
 
         private bool LoadVisibility()
         {
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\MicWidget", false))
+            try
             {
-                if (key != null)
-                {
-                    return (int)key.GetValue("IsVisible", 1) == 1;
-                }
+                using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\MicWidget", false);
+                object value = key?.GetValue("IsVisible", 1) ?? 1;
+                return Convert.ToInt32(value) == 1;
             }
-            return true;
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to read IsVisible from registry: {ex}");
+                return true;
+            }
         }
 
         private void SaveVisibility(bool isVisible)
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("SOFTWARE\\MicWidget"))
-            {
-                key.SetValue("IsVisible", isVisible ? 1 : 0);
-            }
+            using RegistryKey key = Registry.CurrentUser.CreateSubKey(@"SOFTWARE\MicWidget");
+            key.SetValue("IsVisible", isVisible ? 1 : 0);
         }
 
         private bool LoadAutostart()
         {
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\MicWidget", false))
+            try
             {
-                if (key != null)
-                {
-                    return (int)key.GetValue("Autostart", 1) == 1;
-                }
+                using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\MicWidget", false);
+                object value = key?.GetValue("Autostart", 1) ?? 1;
+                return Convert.ToInt32(value) == 1;
             }
-            return true;
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to read Autostart from registry: {ex}");
+                return true;
+            }
         }
 
         private void SaveAutostart(bool enabled)
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("SOFTWARE\\MicWidget"))
+            using RegistryKey key = Registry.CurrentUser.CreateSubKey(@"SOFTWARE\MicWidget");
+            key.SetValue("Autostart", enabled ? 1 : 0);
+        }
+
+        private bool LoadTopmost()
+        {
+            try
             {
-                key.SetValue("Autostart", enabled ? 1 : 0);
+                using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\MicWidget", false);
+                object value = key?.GetValue("Topmost", 0) ?? 0;
+                return Convert.ToInt32(value) == 1;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to read Topmost from registry: {ex}");
+                return false;
+            }
+        }
+
+        private void SaveTopmost(bool enabled)
+        {
+            using RegistryKey key = Registry.CurrentUser.CreateSubKey(@"SOFTWARE\MicWidget");
+            key.SetValue("Topmost", enabled ? 1 : 0);
+        }
+
+        private void TopmostMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is System.Windows.Controls.MenuItem item)
+            {
+                _isTopmost = !this.Topmost;
+                this.Topmost = _isTopmost;
+                item.IsChecked = _isTopmost;
+                SaveTopmost(_isTopmost);
             }
         }
 
         private void AddToStartup()
         {
-            string appName = "MicWidget";
-            string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location!;
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+            try
             {
-                if (key != null)
-                {
-                    key.SetValue(appName, exePath);
-                }
+                string? exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
+                if (exePath == null) return;
+                using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true);
+                key?.SetValue("MicWidget", $"\"{exePath}\"");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to add to startup: {ex}");
             }
         }
 
         private void RemoveFromStartup()
         {
-            string appName = "MicWidget";
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+            try
             {
-                if (key != null)
-                {
-                    key.DeleteValue(appName, false);
-                }
+                using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true);
+                key?.DeleteValue("MicWidget", false);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to remove from startup: {ex}");
             }
         }
 
         private void UpdateMicStatus()
         {
+            if (_volume == null) return;
+
             bool isMuted = _volume.Mute;
-            string iconPath = isMuted ? "res/off.png" : "res/on.png";
-            MicStatus.Source = new BitmapImage(new Uri(iconPath, UriKind.Relative));
-            using (var original = new Bitmap(iconPath))
+            string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, isMuted ? "res/off.png" : "res/on.png");
+
+            try
             {
-                using (var resized = new Bitmap(original, 64, 64))
+                if (File.Exists(iconPath))
                 {
-                    _notifyIcon.Icon = System.Drawing.Icon.FromHandle(resized.GetHicon());
+                    // Load WPF image without locking the file
+                    using (var fs = new FileStream(iconPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        var bitmap = new BitmapImage();
+                        bitmap.BeginInit();
+                        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                        bitmap.StreamSource = fs;
+                        bitmap.EndInit();
+                        bitmap.Freeze();
+                        MicStatus.Source = bitmap;
+                    }
+
+                    // Update tray icon using a cloned Icon to avoid handle lifetime issues
+                    using var original = new Bitmap(iconPath);
+                    using var resized = new Bitmap(original, 64, 64);
+                    IntPtr hIcon = resized.GetHicon();
+                    try
+                    {
+                        var tmpIcon = System.Drawing.Icon.FromHandle(hIcon);
+                        try
+                        {
+                            // Dispose previous icon to avoid leaks
+                            if (_notifyIcon?.Icon != null)
+                            {
+                                try { _notifyIcon.Icon.Dispose(); } catch { }
+                            }
+
+                            _notifyIcon.Icon = (Icon)tmpIcon.Clone();
+                        }
+                        finally
+                        {
+                            try { tmpIcon.Dispose(); } catch { }
+                        }
+                    }
+                    finally
+                    {
+                        DestroyIcon(hIcon);
+                    }
+                }
+
+                if (_notifyIcon != null)
+                {
+                    _notifyIcon.Text = isMuted ? "Microphone Muted" : "Microphone Active";
                 }
             }
-            _notifyIcon.Text = isMuted ? "Microphone Muted" : "Microphone Active";
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to update mic status or icon: {ex}");
+            }
         }
 
         private void OnVolumeNotification(AudioVolumeNotificationData data)
@@ -228,16 +369,67 @@ namespace MicWidget
 
         private void MicStatus_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            _volume.Mute = !_volume.Mute;
-            UpdateMicStatus();
+            if (_volume != null)
+            {
+                _volume.Mute = !_volume.Mute;
+                UpdateMicStatus();
+            }
         }
 
         private void MenuItem_Click(object sender, RoutedEventArgs e)
         {
-            var item = sender as System.Windows.Controls.MenuItem;
-            int monitorIndex = int.Parse((string)item.Tag);
-            SaveMonitorIndex(monitorIndex);
-            PositionOnMonitor(monitorIndex);
+            if (sender is System.Windows.Controls.MenuItem item && item.Tag is string tag && int.TryParse(tag, out int monitorIndex))
+            {
+                SaveMonitorIndex(monitorIndex);
+                PositionOnMonitor(monitorIndex);
+            }
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            try
+            {
+                if (_volume != null) _volume.OnVolumeNotification -= OnVolumeNotification;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to unsubscribe volume notification: {ex}");
+            }
+
+            try
+            {
+                _device?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to dispose device: {ex}");
+            }
+
+            try
+            {
+                _enumerator?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to dispose enumerator: {ex}");
+            }
+
+            if (_notifyIcon != null)
+            {
+                try
+                {
+                    // Unsubscribe double-click handler before disposing
+                    try { _notifyIcon.DoubleClick -= NotifyIcon_DoubleClick; } catch { }
+                     _notifyIcon.Visible = false;
+                     _notifyIcon.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Failed to dispose notify icon: {ex}");
+                }
+            }
+
+            base.OnClosed(e);
         }
     }
 }
