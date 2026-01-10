@@ -19,4 +19,17 @@
     </Content>
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Remove="res\off.png" />
+    <Content Remove="res\on.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="res\off.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="res\on.png" />
+  </ItemGroup>
+
 </Project>

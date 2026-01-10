@@ -305,18 +305,51 @@ namespace MicWidget
             if (_volume == null) return;
 
             bool isMuted = _volume.Mute;
-            string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, isMuted ? "res/off.png" : "res/on.png");
+            // Resource path inside the application (Build Action = Resource)
+            string resourceRelativePath = isMuted ? "res/off.png" : "res/on.png";
+
+            byte[]? buffer = null;
 
             try
             {
-                if (File.Exists(iconPath))
+                // Try to load from WPF resource using pack URI
+                try
                 {
-                    // Read file into buffer to allow multiple uses
-                    using var fs = new FileStream(iconPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                    using var ms = new MemoryStream();
-                    fs.CopyTo(ms);
-                    var buffer = ms.ToArray();
+                    var uri = new Uri($"pack://application:,,,/{resourceRelativePath}", UriKind.Absolute);
+                    var sri = System.Windows.Application.GetResourceStream(uri);
+                    if (sri?.Stream != null)
+                    {
+                        using var rs = sri.Stream;
+                        using var ms = new MemoryStream();
+                        rs.CopyTo(ms);
+                        buffer = ms.ToArray();
+                    }
+                }
+                catch (Exception resEx)
+                {
+                    Debug.WriteLine($"Failed to load resource via pack URI: {resEx}");
+                    buffer = null;
+                }
 
+                // Fallback: try to load from disk (legacy behavior)
+                if (buffer == null)
+                {
+                    string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, resourceRelativePath);
+                    if (File.Exists(iconPath))
+                    {
+                        using var fs = new FileStream(iconPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        using var ms = new MemoryStream();
+                        fs.CopyTo(ms);
+                        buffer = ms.ToArray();
+                    }
+                    else
+                    {
+                        Debug.WriteLine($"Icon file not found on disk: {iconPath}");
+                    }
+                }
+
+                if (buffer != null)
+                {
                     // Load WPF image without locking the file
                     using var imgStream1 = new MemoryStream(buffer);
                     var bitmap = new BitmapImage();
@@ -354,10 +387,6 @@ namespace MicWidget
                     {
                         DestroyIcon(hIcon);
                     }
-                }
-                else
-                {
-                    Debug.WriteLine($"Icon file not found: {iconPath}");
                 }
 
                 if (_notifyIcon != null)
