@@ -311,20 +311,25 @@ namespace MicWidget
             {
                 if (File.Exists(iconPath))
                 {
-                    // Load WPF image without locking the file
-                    using (var fs = new FileStream(iconPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    {
-                        var bitmap = new BitmapImage();
-                        bitmap.BeginInit();
-                        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                        bitmap.StreamSource = fs;
-                        bitmap.EndInit();
-                        bitmap.Freeze();
-                        MicStatus.Source = bitmap;
-                    }
+                    // Read file into buffer to allow multiple uses
+                    using var fs = new FileStream(iconPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    using var ms = new MemoryStream();
+                    fs.CopyTo(ms);
+                    var buffer = ms.ToArray();
 
-                    // Update tray icon using a cloned Icon to avoid handle lifetime issues
-                    using var original = new Bitmap(iconPath);
+                    // Load WPF image without locking the file
+                    using var imgStream1 = new MemoryStream(buffer);
+                    var bitmap = new BitmapImage();
+                    bitmap.BeginInit();
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.StreamSource = imgStream1;
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+                    MicStatus.Source = bitmap;
+
+                    // Create tray icon from the same image buffer
+                    using var imgStream2 = new MemoryStream(buffer);
+                    using var original = new Bitmap(imgStream2);
                     using var resized = new Bitmap(original, 64, 64);
                     IntPtr hIcon = resized.GetHicon();
                     try
@@ -349,6 +354,10 @@ namespace MicWidget
                     {
                         DestroyIcon(hIcon);
                     }
+                }
+                else
+                {
+                    Debug.WriteLine($"Icon file not found: {iconPath}");
                 }
 
                 if (_notifyIcon != null)
