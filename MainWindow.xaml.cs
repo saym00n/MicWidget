@@ -1,4 +1,6 @@
-﻿using System.Windows;
+﻿using System;
+using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using NAudio.CoreAudioApi;
@@ -6,7 +8,6 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 using System.Drawing;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Diagnostics;
 
 namespace MicWidget
@@ -25,6 +26,15 @@ namespace MicWidget
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern bool DestroyIcon(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
 
         public MainWindow()
         {
@@ -468,6 +478,15 @@ namespace MicWidget
             }
 
             base.OnClosed(e);
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            var extendedStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(extendedStyle.ToInt64() | WS_EX_TOOLWINDOW));
         }
     }
 }
