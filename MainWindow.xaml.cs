@@ -38,45 +38,53 @@ namespace MicWidget
 
         public MainWindow()
         {
-            InitializeComponent();
-
-            _enumerator = new MMDeviceEnumerator();
             try
             {
-                _device = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
-                if (_device != null)
+                InitializeComponent();
+
+                _enumerator = new MMDeviceEnumerator();
+                try
                 {
-                    _volume = _device.AudioEndpointVolume;
-                    _volume.OnVolumeNotification += OnVolumeNotification;
+                    _device = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+                    if (_device != null)
+                    {
+                        _volume = _device.AudioEndpointVolume;
+                        _volume.OnVolumeNotification += OnVolumeNotification;
+                    }
                 }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Failed to initialize audio device: {ex}");
+                    // Device errors handled during status update
+                }
+
+                // 1. Load settings from Registry first
+                _isVisible = LoadVisibility();
+                _autostartEnabled = LoadAutostart();
+                int monitorIndex = LoadMonitorIndex();
+                _isTopmost = LoadTopmost();
+
+                // 2. Initialize Tray Icon with correct initial labels
+                InitializeTrayIcon();
+
+                // 3. Apply state
+                this.Visibility = _isVisible ? Visibility.Visible : Visibility.Hidden;
+                this.Topmost = _isTopmost;
+
+                // Only update startup registry if it was enabled
+                if (_autostartEnabled) AddToStartup();
+
+                PopulateMonitorMenu();
+                PositionOnMonitor(monitorIndex);
+                UpdateMicStatus();
+
+                this.SourceInitialized += (s, e) => PositionOnMonitor(monitorIndex);
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"Failed to initialize audio device: {ex}");
-                // Device errors handled during status update
+                System.Windows.MessageBox.Show($"Error initializing MainWindow: {ex.Message}\n\n{ex.StackTrace}", "Initialization Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.Application.Current.Shutdown();
             }
-
-            // 1. Load settings from Registry first
-            _isVisible = LoadVisibility();
-            _autostartEnabled = LoadAutostart();
-            int monitorIndex = LoadMonitorIndex();
-            _isTopmost = LoadTopmost();
-
-            // 2. Initialize Tray Icon with correct initial labels
-            InitializeTrayIcon();
-
-            // 3. Apply state
-            this.Visibility = _isVisible ? Visibility.Visible : Visibility.Hidden;
-            this.Topmost = _isTopmost;
-
-            // Only update startup registry if it was enabled
-            if (_autostartEnabled) AddToStartup();
-
-            PopulateMonitorMenu();
-            PositionOnMonitor(monitorIndex);
-            UpdateMicStatus();
-
-            this.SourceInitialized += (s, e) => PositionOnMonitor(monitorIndex);
         }
 
         private void InitializeTrayIcon()
