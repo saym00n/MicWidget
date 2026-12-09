@@ -1,61 +1,34 @@
 # MicWidget
 
-Небольшой WPF-виджет для Windows, показывающий состояние микрофона (включён/выключен) и позволяющий переключать mute через системный трей.
+MicWidget is a small Windows widget that shows whether your default microphone is muted. Click the widget or double-click its system tray icon to mute or unmute the microphone.
 
-Фичи
+## Download and run
 
-- Индикация состояния микрофона (on/off).
-- Переключение mute через иконку в трее.
-- Поддержка настройки ресурсов иконок (PNG ? Icon).
+Download the Windows x64 ZIP from the [latest release](https://github.com/saym00n/MicWidget/releases/latest), extract it, and run `MicWidget.exe`. The release includes the .NET runtime.
 
-Требования
+The tray icon shows the current microphone status. Right-click it to show or hide the widget, change whether MicWidget starts with Windows, or exit the app. Autostart is enabled by default.
 
-- Windows 10/11 (проект использует WPF и системный трей).
-- .NET 10 SDK
-- Visual Studio 2022/2023 или `dotnet` CLI
+## Build from source
 
-Зависимости
+You need Windows 10 or 11 and the .NET 10 SDK or a later SDK that supports targeting .NET 10. Use the `dotnet` CLI, or open `MicWidget.slnx` in a version of Visual Studio that supports the SDK.
 
-- `NAudio` — доступ к аудиоустройствам (указан в `MicWidget.csproj`).
-- `System.Drawing.Common` / `System.Drawing` может использоваться для конвертации PNG ? ICO при создании `NotifyIcon`.
+```sh
+dotnet build MicWidget.csproj
+dotnet run --project MicWidget.csproj
+```
 
-Сборка и запуск
+MicWidget uses WPF for the widget, Windows Forms for the system tray icon, and [NAudio](https://github.com/naudio/NAudio) to access the default recording device. It uses `System.Drawing` to convert PNG images into icons for `NotifyIcon`.
 
-1. Через Visual Studio: откройте решение `MicWidget.sln` и запустите проект `MicWidget`.
+## Microphone icons
 
-2. Через командную строку/`dotnet`:
+The project embeds `res/on.png` (unmuted) and `res/off.png` (muted) as WPF resources. To customize them, replace the PNGs and rebuild.
 
-   ```bash
-   dotnet build
-   dotnet run --project MicWidget.csproj
-   ```
+MicWidget loads the embedded images using WPF pack URIs. For example, `pack://application:,,,/res/on.png` identifies the unmuted icon. If an embedded image cannot be loaded, the app looks for the corresponding file in the `res` directory next to the executable. To include a fallback file in your build, set **Copy to Output Directory** to **Copy if newer** for that file in Visual Studio.
 
-Поведение
+## Contributing
 
-- При запуске приложение создаёт иконку в системном трее и отображает основное WPF-окно (если реализовано так в коде). Через трей можно управлять состоянием микрофона.
+Issues and pull requests are welcome. Describe the bug or proposed improvement, and include a minimal example or screenshot when it helps.
 
-Иконки (если не отображаются)
+## License
 
-Проект ожидает два файла: `res/on.png` и `res/off.png`.
-
-Варианты обеспечения доступности иконок в рантайме:
-
-- Copy to Output Directory
-  - Поместите `on.png` и `off.png` в папку `res` в корне проекта.
-  - В Visual Studio для каждого файла в свойствах установите `Copy to Output Directory = Copy if newer`.
-  - Тогда в рантайме файлы будут доступны по пути `${AppDomain.CurrentDomain.BaseDirectory}/res/on.png`.
-
-- Встраивание как Resource
-  - Установите для файла `Build Action = Resource`.
-  - Используйте pack URI: `pack://application:,,,/MicWidget;component/res/on.png`.
-  - Пример загрузки ресурса: `System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/MicWidget;component/res/on.png"))`.
-
-Примечание: текущая реализация сначала пытается загрузить файлы из выходной папки и при необходимости конвертирует PNG в Icon для `NotifyIcon`. Если вы используете встраивание, извлекайте поток ресурса через pack URI.
-
-Вклад
-
-Пулл-реквесты и issue приветствуются. Опишите баг или предлагаемое улучшение и добавьте минимальный пример/скриншот при необходимости.
-
-Лицензия
-
-MIT — свободно используйте и модифицируйте проект.
+MIT. You are free to use and modify the project.
